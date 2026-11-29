@@ -1,0 +1,58 @@
+name: "llmtap secret scan"
+description: "Fail the build if the repo contains an API key, a private key, or one of your own secrets, even base64 or hex encoded."
+author: "llmtap contributors"
+branding:
+  icon: "shield"
+  color: "purple"
+
+inputs:
+  paths:
+    description: "Files or folders to scan, separated by spaces. In a git repository a folder means its tracked and untracked (not ignored) files."
+    required: false
+    default: "."
+  args:
+    description: "Extra flags for `llmtap scan`, e.g. `--exclude 'tests/fixtures/*' --pii`."
+    required: false
+    default: ""
+  version:
+    description: "llmtap-proxy version to install from PyPI, or `latest`."
+    required: false
+    default: "0.6.0"
+  python:
+    description: "Python interpreter (3.11+) used to create the virtualenv llmtap runs in."
+    required: false
+    default: "python3"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install llmtap
+      id: install
+      shell: bash
+      env:
+        LLMTAP_VERSION: ${{ inputs.version }}
+        PY: ${{ inputs.python }}
+      run: |
+        set -euo pipefail
+        venv="$RUNNER_TEMP/llmtap-scan-venv"
+        "$PY" -m venv "$venv"
+        if [ -x "$venv/bin/python" ]; then vpy="$venv/bin/python"; else vpy="$venv/Scripts/python.exe"; fi
+        if [ "$LLMTAP_VERSION" = "latest" ]; then spec="llmtap-proxy"; else spec="llmtap-proxy==$LLMTAP_VERSION"; fi
+        "$vpy" -m pip install --disable-pip-version-check --quiet "$spec"
+        "$vpy" -m llmtap version
+        echo "python=$vpy" >> "$GITHUB_OUTPUT"
+
+    - name: Scan for secrets
+      shell: bash
+      env:
+        LLMTAP_PY: ${{ steps.install.outputs.python }}
+        LLMTAP_PATHS: ${{ inputs.paths }}
+        LLMTAP_ARGS: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+        # Intentional word-splitting of the space-separated inputs.
+        # shellcheck disable=SC2206
+        paths=($LLMTAP_PATHS)
+        # shellcheck disable=SC2206
+        extra=($LLMTAP_ARGS)
+        "$LLMTAP_PY" -m llmtap scan "${paths[@]}" ${extra[@]+"${extra[@]}"}
